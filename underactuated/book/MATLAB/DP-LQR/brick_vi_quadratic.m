@@ -52,17 +52,17 @@ while (err > converged)
     err = max(abs(Jnew-J));
     disp(['iteration = ',num2str(iter),' ; max_err = ',num2str(err)]);
     J = Jnew; iter = iter+1;
-    vi_plot(J,a(PI),q_bins,qdot_bins);
+    vi_plot_3d(J,a(PI),q_bins,qdot_bins,iter,'q','qdot');
 end
 
 disp('Value Estimate converged!');
-n1 = size(q_bins,2); n2 = size(qdot_bins,2);
-subplot(1,2,1);imagesc(q_bins,qdot_bins,reshape(PI,n1,n2)'); xlabel('q'); ylabel('q_{dot}'); title('u'); colorbar; axis xy; axis equal;
-subplot(1,2,2);imagesc(q_bins,qdot_bins,reshape(J,n1,n2)'); xlabel('q'); ylabel('q_{dot}'); title('Value function'); colorbar; axis xy; axis equal;
-
-set(gcf, 'PaperPosition', [0 0 8 5]);%Position plot at left hand corner with width 5 and height 5.
-set(gcf, 'PaperSize', [8 5]); %Set the paper to have width 5 and height 5.
-saveas(gcf, 'mintimevi', 'png') %Save figure
+% n1 = size(q_bins,2); n2 = size(qdot_bins,2);
+% subplot(1,2,1);imagesc(q_bins,qdot_bins,reshape(PI,n1,n2)'); xlabel('q'); ylabel('q_{dot}'); title('u'); colorbar; axis xy; axis equal;
+% subplot(1,2,2);imagesc(q_bins,qdot_bins,reshape(J,n1,n2)'); xlabel('q'); ylabel('q_{dot}'); title('Value function'); colorbar; axis xy; axis equal;
+% 
+% set(gcf, 'PaperPosition', [0 0 8 5]);%Position plot at left hand corner with width 5 and height 5.
+% set(gcf, 'PaperSize', [8 5]); %Set the paper to have width 5 and height 5.
+% % saveas(gcf, 'mintimevi', 'png') %Save figure
 
 toc;
 disp('Press Enter to simulate...');pause;
@@ -119,7 +119,7 @@ legend(['Position','Velocity'])
 hold off
 set(gcf, 'PaperPosition', [0 0 8 5]);%Position plot at left hand corner with width 5 and height 5.
 set(gcf, 'PaperSize', [8 5]); %Set the paper to have width 5 and height 5.
-saveas(gcf, 'mintimetrajs', 'png') %Save figure
+% saveas(gcf, 'mintimetrajs', 'png') %Save figure
 
 
 figure(2)
@@ -131,7 +131,7 @@ title('Minimum Time Policy Trajectory','FontSize',14);
 hold off
 set(gcf, 'PaperPosition', [0 0 8 5]);%Position plot at left hand corner with width 5 and height 5.
 set(gcf, 'PaperSize', [8 5]); %Set the paper to have width 5 and height 5.
-saveas(gcf, 'mintimetraj', 'png') %Save figure
+% saveas(gcf, 'mintimetraj', 'png') %Save figure
 
 figure(3)
 plot(t,utraj)
@@ -142,7 +142,7 @@ title('Minimum Time Control Action','FontSize',14);
 hold off
 set(gcf, 'PaperPosition', [0 0 8 5]);%Position plot at left hand corner with width 5 and height 5.
 set(gcf, 'PaperSize', [8 5]); %Set the paper to have width 5 and height 5.
-saveas(gcf, 'mintimecontrol', 'png') %Save figure
+% saveas(gcf, 'mintimecontrol', 'png') %Save figure
 
 figure(4)
 hold on
@@ -159,7 +159,7 @@ title('Value Iteration vs. Analytical Solution','FontSize',14);
 hold off
 set(gcf, 'PaperPosition', [0 0 8 5]);%Position plot at left hand corner with width 5 and height 5.
 set(gcf, 'PaperSize', [8 5]); %Set the paper to have width 5 and height 5.
-saveas(gcf, 'mintimeanalytic', 'png') %Save figure
+% saveas(gcf, 'mintimeanalytic', 'png') %Save figure
  
 % ====================================================
 % Plotting comparison
@@ -281,14 +281,55 @@ s(ind) = smin(ind);
 end
 
 % ===============================================================
-% This function plots the value function and policy
-%================================================================
-function vi_plot(J,PI,q_bins,qdot_bins)
-figure(10); n1 = size(q_bins,2); n2 = size(qdot_bins,2);
-subplot(1,2,1);imagesc(q_bins,qdot_bins,reshape(PI,n1,n2)'); xlabel('q'); ylabel('q_{dot}'); title('u'); axis xy; axis equal;
-subplot(1,2,2);imagesc(q_bins,qdot_bins,reshape(J,n1,n2)'); xlabel('q'); ylabel('q_{dot}'); title('Value function'); axis xy; axis equal;
+% This function plots the value function and policy in 3D
+% during value iteration.
+% ===============================================================
+function vi_plot_3d(J,PI,q_bins,qdot_bins,iter,xlabel_name,ylabel_name)
+
+figure(10);
+clf;
+
+n1 = length(q_bins);
+n2 = length(qdot_bins);
+
+% The original code stores J and PI using ndgrid(q_bins,qdot_bins),
+% so reshape(...,n1,n2)' gives matrices whose rows correspond to qdot
+% and columns correspond to q.
+J_surf  = reshape(J,n1,n2)';
+PI_surf = reshape(PI,n1,n2)';
+
+[Q,Qdot] = meshgrid(q_bins,qdot_bins);
+
+% -----------------------------
+% Cost-to-go surface
+% -----------------------------
+subplot(1,2,1);
+surf(Q,Qdot,J_surf);
+shading interp;
+xlabel(xlabel_name);
+ylabel(ylabel_name);
+zlabel('J');
+title('Cost-to-Go');
+axis tight;
+grid on;
+view(-35,30);
+
+% -----------------------------
+% Policy surface
+% -----------------------------
+subplot(1,2,2);
+surf(Q,Qdot,PI_surf);
+shading interp;
+xlabel(xlabel_name);
+ylabel(ylabel_name);
+zlabel('u');
+title(['Policy, iteration ',num2str(iter)]);
+axis tight;
+grid on;
+view(-35,30);
 
 drawnow;
+
 end
 
 % ==============================================================
