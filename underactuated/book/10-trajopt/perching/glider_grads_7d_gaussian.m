@@ -193,9 +193,9 @@ dfdu(1)=0;
 dfdu(2)=0;
 dfdu(3)=0;
 dfdu(4)=1;
-dfdu(5)=df5_dqdot4;
-dfdu(6)=df6_dqdot4;
-dfdu(7)=df7_dqdot4;
+dfdu(5)=0;
+dfdu(6)=0;
+dfdu(7)=0;
 
 dfdu=dfdu';
 
@@ -219,22 +219,21 @@ muCm=param.muCm;
 sigmaCm=param.sigmaCm;
 S_w=param.S_w;
 
-NB=length(muCl);
+NB=size(muCl,2);
 
 m=param.m;
 g=param.g;
 rho=param.rho;
 I=param.I;
 
-alpha = q3 - atan(qdot2/qdot1); % aoa
+alpha = q3 - atan2(qdot2,qdot1); % aoa
 
-UU=1/(1+(qdot2*qdot2)/(qdot1*qdot1)); %
+V_sq = qdot1^2 + qdot2^2;
+dalpha_dqdot1 =  qdot2 / V_sq;
+dalpha_dqdot2 = -qdot1 / V_sq;
+dalpha_dq3=1;
 
-dalpha_dqdot1=-UU*(-qdot2/(qdot1*qdot1));%
-dalpha_dqdot2=-UU*(1/qdot1);%
-dalpha_dq3=1;%
-
-V_norm = sqrt(qdot1^2+qdot2^2);% velocity norm
+V_norm = sqrt(V_sq);% velocity norm
 
 dVnorm_dqdot1=(0.5/(V_norm))*(2*qdot1);
 dVnorm_dqdot2=(0.5/(V_norm))*(2*qdot2);
@@ -282,75 +281,63 @@ dCd_dq4=0;
 dCd_dqdot1=0;
 dCd_dqdot2=0;
 
-PHI=[];
+NB_Cl = size(muCl, 2);
+NB_Cd = size(muCd, 2);
+NB_Cm = size(muCm, 2);
 
-for k=1:NB
-    
-ExCl=EXP(alpha,q4,muCl(1,k),muCl(2,k),sigmaCl(1));
-ExCd=EXP(alpha,q4,muCd(1,k),muCd(2,k),sigmaCd(1));
-ExCm=EXP(alpha,q4,muCm(1,k),muCm(2,k),sigmaCm(1));
+PHI_Cl = zeros(NB_Cl + 1, 1);
+PHI_Cd = zeros(NB_Cd + 1, 1);
+PHI_Cm = zeros(NB_Cm + 1, 1);
+z = [alpha; q4];
 
-dphiCl_dalpha=dGaussiandx(alpha,q4,muCl(1,k),muCl(2,k),sigmaCl(1),ExCl);
-dphiCl_dq4=dGaussiandy(alpha,q4,muCl(1,k),muCl(2,k),sigmaCl(1),ExCl);
-phiCl=gaussian(alpha,q4,muCl(1,k),muCl(2,k),sigmaCl(1),ExCl);
-
-dphiCd_dalpha=dGaussiandx(alpha,q4,muCd(1,k),muCd(2,k),sigmaCd(1),ExCd);
-dphiCd_dq4=dGaussiandy(alpha,q4,muCd(1,k),muCd(2,k),sigmaCd(1),ExCd);
-phiCd=gaussian(alpha,q4,muCd(1,k),muCd(2,k),sigmaCd(1),ExCd);
-
-dphiCm_dalpha=dGaussiandx(alpha,q4,muCm(1,k),muCm(2,k),sigmaCm(1),ExCm);
-dphiCm_dq4=dGaussiandy(alpha,q4,muCm(1,k),muCm(2,k),sigmaCm(1),ExCm);
-phiCm=gaussian(alpha,q4,muCm(1,k),muCm(2,k),sigmaCm(1),ExCm);
-
-
-Cm=Cm+thetaCm(k)*phiCm;
-Cl=Cl+thetaCl(k)*phiCl;
-Cd=Cd+thetaCd(k)*phiCd;
-
-AA=dphiCl_dalpha*dalpha_dq3;
-BB=dphiCl_dalpha*dalpha_dqdot1;
-CC=dphiCl_dalpha*dalpha_dqdot2;
-
-dCl_dq3=dCl_dq3+thetaCl(k)*AA;
-dCl_dq4=dCl_dq4+thetaCl(k)*dphiCl_dq4;
-dCl_dqdot1=dCl_dqdot1+thetaCl(k)*BB;
-dCl_dqdot2=dCl_dqdot2+thetaCl(k)*CC;
-
-AA=dphiCd_dalpha*dalpha_dq3;
-BB=dphiCd_dalpha*dalpha_dqdot1;
-CC=dphiCd_dalpha*dalpha_dqdot2;
-
-dCd_dq3=dCd_dq3+thetaCd(k)*AA;
-dCd_dq4=dCd_dq4+thetaCd(k)*dphiCd_dq4;
-dCd_dqdot1=dCd_dqdot1+thetaCd(k)*BB;
-dCd_dqdot2=dCd_dqdot2+thetaCd(k)*CC;
-
-AA=dphiCm_dalpha*dalpha_dq3;
-BB=dphiCm_dalpha*dalpha_dqdot1;
-CC=dphiCm_dalpha*dalpha_dqdot2;
-
-dCm_dq3=dCm_dq3+thetaCm(k)*AA;
-dCm_dq4=dCm_dq4+thetaCm(k)*dphiCm_dq4;
-dCm_dqdot1=dCm_dqdot1+thetaCm(k)*BB;
-dCm_dqdot2=dCm_dqdot2+thetaCm(k)*CC;
-
-PHI=[PHI; phiCl];
-
+for k=1:NB_Cl
+    [phiCl, gradCl] = gaussian_2d_with_grad(z, muCl(:,k), sigmaCl);
+    dphiCl_dalpha = gradCl(1);
+    dphiCl_dq4    = gradCl(2);
+    Cl = Cl + thetaCl(k)*phiCl;
+    dCl_dq3    = dCl_dq3    + thetaCl(k)*(dphiCl_dalpha*dalpha_dq3);
+    dCl_dq4    = dCl_dq4    + thetaCl(k)*dphiCl_dq4;
+    dCl_dqdot1 = dCl_dqdot1 + thetaCl(k)*(dphiCl_dalpha*dalpha_dqdot1);
+    dCl_dqdot2 = dCl_dqdot2 + thetaCl(k)*(dphiCl_dalpha*dalpha_dqdot2);
+    PHI_Cl(k) = phiCl;
 end
+PHI_Cl(NB_Cl + 1) = 1;
 
-PHI=[PHI;1];
+for k=1:NB_Cd
+    [phiCd, gradCd] = gaussian_2d_with_grad(z, muCd(:,k), sigmaCd);
+    dphiCd_dalpha = gradCd(1);
+    dphiCd_dq4    = gradCd(2);
+    Cd = Cd + thetaCd(k)*phiCd;
+    dCd_dq3    = dCd_dq3    + thetaCd(k)*(dphiCd_dalpha*dalpha_dq3);
+    dCd_dq4    = dCd_dq4    + thetaCd(k)*dphiCd_dq4;
+    dCd_dqdot1 = dCd_dqdot1 + thetaCd(k)*(dphiCd_dalpha*dalpha_dqdot1);
+    dCd_dqdot2 = dCd_dqdot2 + thetaCd(k)*(dphiCd_dalpha*dalpha_dqdot2);
+    PHI_Cd(k) = phiCd;
+end
+PHI_Cd(NB_Cd + 1) = 1;
 
-%PHI
+for k=1:NB_Cm
+    [phiCm, gradCm] = gaussian_2d_with_grad(z, muCm(:,k), sigmaCm);
+    dphiCm_dalpha = gradCm(1);
+    dphiCm_dq4    = gradCm(2);
+    Cm = Cm + thetaCm(k)*phiCm;
+    dCm_dq3    = dCm_dq3    + thetaCm(k)*(dphiCm_dalpha*dalpha_dq3);
+    dCm_dq4    = dCm_dq4    + thetaCm(k)*dphiCm_dq4;
+    dCm_dqdot1 = dCm_dqdot1 + thetaCm(k)*(dphiCm_dalpha*dalpha_dqdot1);
+    dCm_dqdot2 = dCm_dqdot2 + thetaCm(k)*(dphiCm_dalpha*dalpha_dqdot2);
+    PHI_Cm(k) = phiCm;
+end
+PHI_Cm(NB_Cm + 1) = 1;
 
-df5dtheta=[q*n_L1*PHI'/m q*n_D1*PHI'/m 0*PHI'/m];
-df6dtheta=[q*n_L2*PHI'/m q*n_D2*PHI'/m 0*PHI'/m];
-df7dtheta=[0*PHI'/I 0*PHI'/I q*PHI'/I];
+df5dtheta=[q*n_L1*PHI_Cl'/m, q*n_D1*PHI_Cd'/m, zeros(1, length(PHI_Cm))];
+df6dtheta=[q*n_L2*PHI_Cl'/m, q*n_D2*PHI_Cd'/m, zeros(1, length(PHI_Cm))];
+df7dtheta=[zeros(1, length(PHI_Cl)), zeros(1, length(PHI_Cd)), q*PHI_Cm'/I];
 
-H=[zeros(4,3*length(PHI));df5dtheta;df6dtheta;df7dtheta];
+H=[zeros(4, length(PHI_Cl)+length(PHI_Cd)+length(PHI_Cm));df5dtheta;df6dtheta;df7dtheta];
 
-Cm=Cm+thetaCm(NB+1);
-Cl=Cl+thetaCl(NB+1);
-Cd=Cd+thetaCd(NB+1);
+Cm=Cm+thetaCm(NB_Cm+1);
+Cl=Cl+thetaCl(NB_Cl+1);
+Cd=Cd+thetaCd(NB_Cd+1);
 
 dFx_dq3=q*n_L1*dCl_dq3+q*n_D1*dCd_dq3;
 dFx_dq4=q*n_L1*dCl_dq4+q*n_D1*dCd_dq4;
@@ -372,32 +359,9 @@ F=[dFx_dq3 dFx_dq4 dFx_dqdot1 dFx_dqdot2 dFz_dq3 dFz_dq4 dFz_dqdot1 dFz_dqdot2 d
 
 end
 
-function a=dGaussiandx(x,y,mux,muy,sigma,Ex)
-
-p=pi;
-
-a=(2*mux - 2*x)/(4*p*sigma^2)*Ex;
-
-end
-
-function a=dGaussiandy(x,y,mux,muy,sigma,Ex)
-
-p=pi;
-
-a=(2*muy - 2*y)/(4*p*sigma^2)*Ex;
-
-end
-
-function phi=gaussian(x,y,mux,muy,sigma,Ex)
-   
-p=pi;
-
-    phi=1/(2*p*sigma)*Ex;
-
-end
-
-function Ex=EXP(x,y,mux,muy,sigma)
-
-Ex=exp(-((x-mux)^2+(y-muy)^2)/(2*sigma));
-
+function [phi, grad]=gaussian_2d_with_grad(z,mu,sigma)
+diff = z - mu;
+sol = sigma \ diff;
+phi = (1 / sqrt((2*pi)^2 * det(sigma))) * exp(-0.5 * (diff' * sol));
+grad = -phi * sol;
 end

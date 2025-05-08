@@ -143,23 +143,24 @@ end
 %==========================================================================
 % gaussian
 %
-% Gaussian RBF feature map with shared Σ:
-%   φ_i(x) = exp( -1/2 (x-μ_i)^T Σ^{-1} (x-μ_i) ),  i=1..Np
+% Normalized multivariate Gaussian RBF feature map with shared Σ:
+%   φ_i(x) = ((2π)^d det Σ)^{-1/2} exp( -1/2 (x-μ_i)^T Σ^{-1} (x-μ_i) ),  i=1..Np
 % plus a constant bias feature appended at the end.
 %
 % Output:
 %   phi ∈ R^{Np+1}
 %==========================================================================
 function phi = gaussian(x, param)
-    mu    = param.mu;     % 2×Np centers
-    sigma = param.sigma;  % 2×2 spread matrix Σ
+    mu    = param.mu;     % d×Np centers
+    sigma = param.sigma;  % d×d spread matrix Σ
     
-    [~, Np] = size(mu);
+    [d, Np] = size(mu);
+    norm_const = 1 / sqrt((2*pi)^d * det(sigma));
     phi = zeros(Np+1,1);
     for i = 1:Np
         diff = x - mu(:,i);
         % Using (sigma \ diff) = Σ^{-1} diff (numerically nicer than inv)
-        phi(i) = exp( -0.5 * (diff' * (sigma \ diff)) );
+        phi(i) = norm_const * exp( -0.5 * (diff' * (sigma \ diff)) );
     end
     phi(Np+1) = 1; % bias term
 end

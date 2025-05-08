@@ -16,7 +16,7 @@
 %   1) iLQR plans on the current learned model (param.theta*), producing:
 %        nominal (xtraj,utraj) and gains (Ktraj, ktraj)
 %   2) Execute on simulator with uncertainty (random initial speed, data noise):
-%        u_k = k_k + K_k (x_k - x_k^{nom})   (tracking law)
+%        u_k = u_k^{nom} + K_k (x_k - x_k^{nom})   (tracking law)
 %   3) Identify θ via ridge LS from rollout data:
 %        Φ := stack g(x_i,u_i) on affected components,
 %        y := (xdot_data - f),
@@ -148,7 +148,7 @@ function glider_model_based_reinforcement_learning
         % -------------------------------------------------------------
         % (2) execute (sim): track nominal on simulator under uncertainty
         %     using standard tracking law (no α here):
-        %         u_k = k_k + K_k (x_k - x_k^{nom})
+        %         u_k = u_k^{nom} + K_k (x_k - x_k^{nom})
         % -------------------------------------------------------------
         vmax = 7.5;
         vmin = 6.5;
@@ -231,23 +231,23 @@ end
 % This implementation only uses aerodynamically affected components (5:7).
 %==========================================================================
 function theta_hat = least_squares(t, xdata, udata, xdot_data, DYNAMICS, param, dt)
-    Phi=[];
-    y = [];
-    for i=1:length(xdata)
+    num_samples = size(xdata, 2);
+    Phi = [];
+    y   = [];
+    param.thetaCl = 0*param.thetaCl;
+    param.thetaCd = 0*param.thetaCd;
+    param.thetaCm = 0*param.thetaCm;
+
+    for i = 1:num_samples
         x = xdata(:,i);
         u = udata(:,i);
 
         % Use measured/finite-difference derivative (only components 5:7)
-        f0 = xdot_data(:,i);
-        f0 = f0(5:7);
+        f0 = xdot_data(5:7, i);
 
         % Evaluate nominal f and sensitivity g with θ=0 so that:
         %   xdot - f = g θ
-        param.thetaCl=0*param.thetaCl;
-        param.thetaCd=0*param.thetaCd;
-        param.thetaCm=0*param.thetaCm;
-
-        [f, g]= DYNAMICS(t,x,u,param);
+        [f, g] = DYNAMICS(0, x, u, param);
         f = f(5:7);
         g = g(5:7,:);
 
@@ -368,7 +368,7 @@ Fe = rho*Se*sin(alpha_e).*(zedot.^2+xedot.^2);
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 % Learned aerodynamic augmentation via RBF features (linear in θ)
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-alpha = q3 - atan(qdot2/qdot1);      % AoA proxy
+alpha = q3 - atan2(qdot2,qdot1);     % AoA proxy
 V_norm = sqrt(qdot1^2+qdot2^2);      % speed norm
 
 n_L1=-qdot2/V_norm; n_L2= qdot1/V_norm;  % lift direction
@@ -377,7 +377,7 @@ n_D1=-qdot1/V_norm; n_D2=-qdot2/V_norm;  % drag direction
 q=0.5*rho*V_norm^2*S_w;              % dynamic pressure (scaled)
 
 % Feature inputs: either [α; δ_e] or [α; δ_e; V]
-if length(sigmaCl) == 3
+if size(sigmaCl, 1) == 3
     phiCl= gaussian([alpha q4 V_norm]',muCl,sigmaCl);
     phiCd= gaussian([alpha q4 V_norm]',muCd,sigmaCd);
     phiCm= gaussian([alpha q4 V_norm]',muCm,sigmaCm);
@@ -422,19 +422,19 @@ xdot(3,:)=x(7,:);
 end
 
 % ============================================
-% gaussian: RBF feature map φ with bias
+% gaussian: normalized multivariate Gaussian RBF feature map φ with bias
 %
-% φ_k(x) = exp(-1/2 (x-μ_k)^T Σ^{-1} (x-μ_k)),  plus a constant 1 feature.
+% φ_k(x) = ((2π)^d det Σ)^{-1/2} exp(-1/2 (x-μ_k)^T Σ^{-1} (x-μ_k)), plus 1.
 % ============================================
 function phi=gaussian(x,mu,sigma)
-phi=[];
-[M N]=size(mu);
+[d, N] = size(mu);
+norm_const = 1 / sqrt((2*pi)^d * det(sigma));
+phi = zeros(N+1, 1);
 for k=1:N
-    p= exp(-0.5*(x-mu(:,k))'*inv(sigma)*(x-mu(:,k)));
-    phi=[phi p];
+    diff = x - mu(:,k);
+    phi(k) = norm_const * exp(-0.5 * (diff' * (sigma \ diff)));
 end
-phi=[phi 1];
-phi=phi';
+phi(N+1) = 1;
 end
 
 
