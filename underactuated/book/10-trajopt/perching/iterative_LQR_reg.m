@@ -18,35 +18,84 @@
 function [xtraj, utraj, ktraj, Ktraj] = iterative_LQR_reg( ...
     x0, xtraj, utraj, ktraj, Ktraj, N, dt, param, Q, R, Qf, xd, DYNAMICS, GRADIENTS)
 
-    % J0 is treated as the previous cost for line-search acceptance
-    J    = 1e6;
+    % Roll out an initial dynamically feasible trajectory under the current model
+    has_prior = any(xtraj(:) ~= 0);
+    xtraj_prev = xtraj;
+    utraj_prev = utraj;
+
+    x = x0;
+    t = 0;
+    xtraj = zeros(size(xtraj_prev));
+    utraj = zeros(size(utraj_prev));
+    for k = 1:N-1
+        xtraj(:,k) = x;
+        if has_prior
+            uk = utraj_prev(:,k) + Ktraj(:,:,k)*(x - xtraj_prev(:,k));
+        else
+            uk = utraj_prev(:,k);
+        end
+        utraj(:,k) = uk;
+        xdot = DYNAMICS(t, x, uk, param);
+        t = t + dt;
+        x = x + xdot*dt;
+    end
+    xtraj(:,N) = x;
+
+    % Set the trust-region anchor (x̄_k, ū_k): previous outer trajectory if available,
+    % otherwise the initial feasible rollout from x0
+    if has_prior
+        xtraj0 = xtraj_prev;
+        utraj0 = utraj_prev;
+    else
+        xtraj0 = xtraj;
+        utraj0 = utraj;
+    end
+
+    % Evaluate initial total cost on the feasible nominal trajectory
+    J = 0;
+    for k = 1:N-1
+        J = J + cost(xtraj(:,k), utraj(:,k), Q, R, xtraj0(:,k), utraj0(:,k));
+    end
+    J = J + final_cost(xtraj(:,N), utraj(:,N-1), xd, Qf);
     Jlast = J;
 
-    % Save the initial nominal as the trust-region anchor (x̄_k, ū_k)
-    xtraj0 = xtraj;
-    utraj0 = utraj;
+    ktraj = zeros(size(utraj));
+    Ktraj = zeros(size(Ktraj));
 
     for i=1:1000
-        % Forward pass: rollout an improved nominal using (k,K) and step size α
-        [xtraj, utraj, J] = forward_pass( ...
-            x0, xtraj, utraj, ktraj, Ktraj, N, dt, param, Q, R, Qf, xd, ...
-            J, DYNAMICS, xtraj0, utraj0);
-
-        % Backward pass: compute local gains (k,K) around the NEW nominal
+        % Backward pass: compute local gains (k,K) around current nominal
         [Ktraj, ktraj] = backward_pass( ...
             xtraj, utraj, ktraj, Ktraj, Q, R, Qf, xd, param, N, dt, ...
             GRADIENTS, xtraj0, utraj0);
+
+        % Forward pass: backtracking line search starting from full Newton step α = 1
+        [xtraj_new, utraj_new, J_new, accepted] = forward_pass( ...
+            x0, xtraj, utraj, ktraj, Ktraj, N, dt, param, Q, R, Qf, xd, ...
+            Jlast, DYNAMICS, xtraj0, utraj0);
+
+        if ~accepted
+            break;
+        end
+
+        xtraj = xtraj_new;
+        utraj = utraj_new;
+        J = J_new;
 
         % Visualization of nominal trajectory evolution
         figure(1)
         plot(xtraj(1,:),xtraj(2,:))
 
         % Stop when cost improvement saturates
-        if abs(J-Jlast) < 0.001
+        if abs(Jlast - J) < 1e-4
             break;
         end
         Jlast = J;
     end
+
+    % Recompute feedback gains at the final converged nominal trajectory
+    [Ktraj, ktraj] = backward_pass( ...
+        xtraj, utraj, ktraj, Ktraj, Q, R, Qf, xd, param, N, dt, ...
+        GRADIENTS, xtraj0, utraj0);
 
     figure(1)
     plot(xtraj(1,:),xtraj(2,:))
@@ -84,9 +133,8 @@ end
 % gains: compute local policy δu = k + K δx
 %==========================================================================
 function [K, k]= gains(Qx,Qu,Qxx,Qux,Quu)
-    Quu_reg = Quu + 1e-4*eye(size(Quu));
-    k = -(Quu_reg \ Qu);
-    K = -(Quu_reg \ Qux);
+    k = -(Quu \ Qu);
+    K = -(Quu \ Qux);
 end
 
 %==========================================================================
@@ -188,42 +236,55 @@ end
 %   u_i = u_i^{nom} + K_i (x_i - x_i^{nom})
 % (feedforward k is only used to update the nominal during planning).
 %==========================================================================
-function [xtraj, utraj, J] = forward_pass( ...
+function [xtraj, utraj, J, accepted] = forward_pass( ...
     x0, xtraj0, utraj0, ktraj, Ktraj, N, dt, param, Q, R, Qf, xd, ...
     J0, DYNAMICS, xtraj00, utraj00)
 
-    J = 1e7;
-    alpha = 10;
+    alpha = 1.0;
+    alpha_min = 1e-6;
+    accepted = false;
+    xtraj = xtraj0;
+    utraj = utraj0;
+    J = J0;
 
-    % Backtracking until we achieve an improvement over J0
-    while(J0<J)
+    % Backtracking line search from unit Newton step α = 1
+    while alpha >= alpha_min
         t = 0;
         x = x0;
-        J = 0;
+        J_try = 0;
+        xtraj_try = zeros(size(xtraj0));
+        utraj_try = zeros(size(utraj0));
 
         for i=1:N-1
-            xtraj(:,i) = x;
+            xtraj_try(:,i) = x;
 
             % Forward-pass nominal update:
             %   u_i^{new} = u_i^{nom} + α k_i + K_i (x_i^{new} - x_i^{nom})
             u = utraj0(:,i) + alpha*ktraj(:,i) + Ktraj(:,:,i)*(x-xtraj0(:,i));
-            utraj(:,i) = u;
+            utraj_try(:,i) = u;
 
             % Shaping cost around previous nominal (x̄_i, ū_i)
-            J = J + cost(x,utraj(:,i),Q,R,xtraj00(:,i),utraj00(:,i));
+            J_try = J_try + cost(x,u,Q,R,xtraj00(:,i),utraj00(:,i));
 
             % Rollout dynamics (Euler)
-            xdot = DYNAMICS(t,x,utraj(:,i),param);
+            xdot = DYNAMICS(t,x,u,param);
             t = t + dt;
             x = x + xdot*dt;
         end
 
-        xtraj(:,N) = x;
+        xtraj_try(:,N) = x;
 
         % Terminal objective
-        J = J + final_cost(x,u,xd,Qf);
+        J_try = J_try + final_cost(x,utraj_try(:,N-1),xd,Qf);
 
-        J0
-        alpha = alpha/2
+        if J_try < J0
+            xtraj = xtraj_try;
+            utraj = utraj_try;
+            J = J_try;
+            accepted = true;
+            break;
+        end
+
+        alpha = alpha/2;
     end
 end

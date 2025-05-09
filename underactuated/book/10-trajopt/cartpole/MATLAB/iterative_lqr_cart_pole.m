@@ -58,22 +58,42 @@ end
 %   iterativeLQR function
 %==========================================================================
 function [xtraj, utraj, ktraj, Ktraj] = ilqr(x0, xtraj, utraj, ktraj, Ktraj,N,dt,param, Q, R, Qf,xd)
-    J=1e6;
+    % Initial feasible rollout under starting control sequence utraj
+    t = 0;
+    x = x0;
+    J = 0;
+    for k = 1:N-1
+        xtraj(:,k) = x;
+        J = J + cost(x, utraj(:,k), Q, R);
+        xdot = cartpole_dynamics(t, x, utraj(:,k), param);
+        t = t + dt;
+        x = x + xdot*dt;
+    end
+    xtraj(:,N) = x;
+    J = J + final_cost(x, utraj(:,N-1), xd, Qf);
     Jlast = J;
+
     for i=1:1000
-        [xtraj, utraj, J]=forward_pass(x0, xtraj, utraj, ktraj, Ktraj, N, dt,param,Q,R,Qf,xd,J);
-        [Ktraj, ktraj]=backward_pass(xtraj, utraj, ktraj, Ktraj, Q, R, Qf, xd, param,N,dt);
+        [Ktraj, ktraj] = backward_pass(xtraj, utraj, ktraj, Ktraj, Q, R, Qf, xd, param, N, dt);
+        [xtraj_new, utraj_new, J_new, accepted] = forward_pass(x0, xtraj, utraj, ktraj, Ktraj, N, dt, param, Q, R, Qf, xd, Jlast);
+        if ~accepted
+            break;
+        end
+        xtraj = xtraj_new;
+        utraj = utraj_new;
+        J = J_new;
         figure(1)
         plot(xtraj(1,:),xtraj(2,:))
-        if abs(J-Jlast) < 0.0001
+        if abs(Jlast - J) < 0.0001
             break;
         end
         Jlast = J;
     end
-        figure(1)
-        plot(xtraj(1,:),xtraj(3,:))
-        figure(2)
-        plot(xtraj(2,:),xtraj(4,:))
+    [Ktraj, ktraj] = backward_pass(xtraj, utraj, ktraj, Ktraj, Q, R, Qf, xd, param, N, dt);
+    figure(1)
+    plot(xtraj(1,:),xtraj(3,:))
+    figure(2)
+    plot(xtraj(2,:),xtraj(4,:))
 end
 
 %==========================================================================
@@ -172,29 +192,39 @@ end
 %==========================================================================
 %   forward pass
 %==========================================================================
-function [xtraj, utraj, J] = forward_pass(x0, xtraj0, utraj0, ktraj, Ktraj, N, dt,param,Q,R,Qf,xd,J0)
-    J = 1e7;
-    alpha = 10;
-    while(J0<J)
+function [xtraj, utraj, J, accepted] = forward_pass(x0, xtraj0, utraj0, ktraj, Ktraj, N, dt,param,Q,R,Qf,xd,J0)
+    alpha = 1.0;
+    alpha_min = 1e-6;
+    accepted = false;
+    xtraj = xtraj0;
+    utraj = utraj0;
+    J = J0;
+
+    while alpha >= alpha_min
         t = 0;
         x = x0;
-        J = 0;
+        J_try = 0;
+        xtraj_try = zeros(size(xtraj0));
+        utraj_try = zeros(size(utraj0));
         for i=1:N-1
-            xtraj(:,i) = x;
-            
-            % fill in
-             u = utraj0(:,i) + alpha * ktraj(:,i) + Ktraj(:,:,i) * (x - xtraj0(:,i));
-
-            utraj(:,i) = u;%save forward pass input
-            J = J+cost(x,utraj(:,i),Q,R);%compute cost of current iteration
-            xdot = cartpole_dynamics(t,x,utraj(:,i),param);%compute cartpole derivatives
-            t = t + dt;%increment time step
-            x=x+xdot*dt;%integrate state    
+            xtraj_try(:,i) = x;
+            u = utraj0(:,i) + alpha * ktraj(:,i) + Ktraj(:,:,i) * (x - xtraj0(:,i));
+            utraj_try(:,i) = u;
+            J_try = J_try + cost(x,u,Q,R);
+            xdot = cartpole_dynamics(t,x,u,param);
+            t = t + dt;
+            x = x + xdot*dt;
         end
-        xtraj(:,N) = x;
-        J = J+final_cost(x,u,xd,Qf)%compute total cost
-        J0
-        alpha = alpha/2% linesearch if cost wasn't minimized
+        xtraj_try(:,N) = x;
+        J_try = J_try + final_cost(x,utraj_try(:,N-1),xd,Qf);
+        if J_try < J0
+            xtraj = xtraj_try;
+            utraj = utraj_try;
+            J = J_try;
+            accepted = true;
+            break;
+        end
+        alpha = alpha/2;
     end
 end
 
