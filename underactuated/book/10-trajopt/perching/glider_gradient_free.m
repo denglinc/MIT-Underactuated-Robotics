@@ -27,9 +27,9 @@ function glider_gradient_free
     nX = 7;        % number of states
     nU = 1;        % number of inputs
     
-    % Preallocate for nominal rollout (for visualization only)
-    t = zeros(1,N);
-    x = zeros(nX,N);
+    % Preallocate for nominal rollout (N steps -> N+1 knot states)
+    t = zeros(1,N+1);
+    x = zeros(nX,N+1);
 
     % Cost matrices (running + terminal)
     Q = zeros(nX);
@@ -62,14 +62,14 @@ function glider_gradient_free
     end
     
     % Simulate the glider system using the optimized open-loop sequence U
-    for k =1:N-1
+    for k =1:N
         x(:,k+1)=x(:,k) + DYNAMICS(t(k),x(:,k),U(:,k),param)*dt; % Euler step
         t(k+1) = t(k)+dt;
     end
     
     % Draw the glider system (no video recording)
     figure(1);
-    for k =1:N
+    for k =1:N+1
         DRAW(t(k),x(:,k),param);
         drawnow;
     end  
@@ -144,8 +144,8 @@ for i=1:iterations
         U_new(:,k) = mean(controls_at_k, 3);       % mean over elites
 
         if num_elites > 1
-            % var(...,0) uses unbiased normalization (n-1)
-            sigma2_new(k) = var(controls_at_k(:), 0);
+            % var(...,1) uses maximum-likelihood normalization (1/num_elites)
+            sigma2_new(k) = var(controls_at_k(:), 1);
         else
             sigma2_new(k) = sigma2(k);             % avoid zero variance
         end
@@ -164,9 +164,10 @@ for i=1:iterations
 
     Jsave = [Jsave Jc];
     ksave = [ksave i];
-    data_ce = [ksave(:), Jsave(:)];
-    writematrix(data_ce, 'ce_cost.csv');
 end
+
+data_ce = [ksave(:), Jsave(:)];
+writematrix(data_ce, 'ce_cost.csv');
 
 figure(8);
 plot(ksave,Jsave);
@@ -226,6 +227,11 @@ for i=1:iterations
         % Rollout and evaluate instantaneous costs Jk (and final cost)
         [~,Jk,x] = sampleTrajectoryCosts(x0,xd,u,Q,R,Qf,dt,N,param,DYNAMICS);
 
+        % Generalized importance-sampling running cost correction for variance inflation nu > 1:
+        %   \tilde{q}_k dt = [x_k' Q x_k + (1 - 1/nu) du_k' R du_k + 2 U_k' R du_k + U_k' R U_k] dt
+        %                  = Jk(k) - (1/nu) * (du_k' R du_k) * dt
+        Jk(1:N) = Jk(1:N) - (1/nu) * sum(du .* (R * du), 1) * dt;
+
         hold on
         plot(x(1,:),x(2,:),'b')
         hold off
@@ -234,11 +240,11 @@ for i=1:iterations
         % Convert instantaneous costs to cost-to-go S_k = Σ_{ℓ=k}^{N+1} J_ℓ
         Ji = getCostToGo(Jk);     % 1 x (N+1)
         J  = [J; Ji];
-
-        % Path-integral weights (per time step)
-        expSi = exp(-Ji/lambda);
-        expS  = [expS; expSi];
     end
+
+    % Log-sum-exp shift per time step to prevent IEEE-754 underflow (invariant in w_k / sum(w_k))
+    J_min = min(J, [], 1);
+    expS  = exp(-(J - J_min) / lambda);
 
     % MPPI update: reward-weighted average of perturbations, per time step
     for k=1:N
@@ -257,9 +263,10 @@ for i=1:iterations
 
     Jsave = [Jsave Jc];
     ksave = [ksave i];
-    data_mppi = [ksave(:), Jsave(:)];
-    writematrix(data_mppi, 'mppi_cost.csv');
 end
+
+data_mppi = [ksave(:), Jsave(:)];
+writematrix(data_mppi, 'mppi_cost.csv');
 
 figure(8);
 plot(ksave,Jsave);

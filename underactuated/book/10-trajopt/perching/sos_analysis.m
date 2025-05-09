@@ -74,15 +74,15 @@ max_iter = 30;
 tol = 1e-5;
 
 for iter = 1:max_iter
-    % Step 1: For fixed ρ, find a multiplier λ(x) = x' S x
+    % Step 1: For fixed ρ, find a symmetric quadratic multiplier λ(x) = x' S x
 
-    s=msspoly('s',4);
-    S = [ s(1) s(2) ; s(3) s(4) ];
+    s = msspoly('s',3);
+    S = [ s(1) s(2) ; s(2) s(3) ];
     lambda_poly = x' * S * x;
-    % slack variable gamma
+    % slack variable gamma multiplying x'x (constant slack forces g = 0 at x = 0)
     g = msspoly('g');
 
-    constraint_slack = -Vdot_sym + lambda_poly*(V_sym - rho_fixed) - g;
+    constraint_slack = -Vdot_sym + lambda_poly*(V_sym - rho_fixed) - g*(x'*x);
 
     pr1 = mssprog;
     pr1.free = s;
@@ -98,7 +98,7 @@ for iter = 1:max_iter
     % Step 2: With λ fixed, maximize ρ 
 
     % S_fixed
-    S_fixed = [ s_fixed(1) s_fixed(2) ; s_fixed(3) s_fixed(4) ];
+    S_fixed = [ s_fixed(1) s_fixed(2) ; s_fixed(2) s_fixed(3) ];
     lambda_fixed = x' * S_fixed * x;
     pr2 = mssprog;
     pr2.pos = rho;
@@ -133,15 +133,25 @@ hold on;
 plot_ellipse2D(P, rho_new, [0;0], 2, 'g');
 title('Inside and Outside Trajecytory on Vector Field');
 
-for j=1:10 % 10 inside trajectory
-    x=linspace(-.71,.71,2001);
-    for i=1:length(x);
-        y1(i)=max(roots([1 -x(i) 1.5*x(i)^2-rho_new]));
-        y2(i)=min(roots([1 -x(i) 1.5*x(i)^2-rho_new]));
+% Sample initial points along the full real boundary of V(x) = 1.5 x1^2 - x1 x2 + x2^2 = rho_new
+% Real roots exist iff 4*rho_new - 5*x1^2 >= 0  <=>  |x1| <= sqrt(0.8 * rho_new)
+x1_max = sqrt(0.8 * rho_new) * (1 - 1e-6);
+x_in = linspace(-x1_max, x1_max, 2001);
+y1 = zeros(size(x_in));
+y2 = zeros(size(x_in));
+for i=1:length(x_in)
+    r_in = real(roots([1, -x_in(i), 1.5*x_in(i)^2 - rho_new]));
+    y1(i) = max(r_in);
+    y2(i) = min(r_in);
+end
+
+for j=1:10 % 10 inside trajectories
+    idx = randi(length(x_in));
+    if mod(j, 2) == 0
+        x0 = [x_in(idx), y1(idx)];
+    else
+        x0 = [x_in(idx), y2(idx)];
     end
-    
-    idx=ceil(rand*2001);
-    x0=[x(idx) y1(idx)];
     [t,z]=ode45(@(t,z) [-z(2); z(1)+z(2)*(z(1)^2-1)], [0 10], x0);
     plot(z(:,1),z(:,2),'k','LineWidth',.7);
 end

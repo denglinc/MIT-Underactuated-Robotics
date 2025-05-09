@@ -31,6 +31,7 @@ function glider_nonlinear_parameter_estimation
     % Horizon
     T = 4;
     dt = 0.01;
+    param.dt = dt;
     N = floor(T/dt);
     nX = 7;
     nU = 2;
@@ -101,13 +102,13 @@ function glider_nonlinear_parameter_estimation
         % True plant rollout (Euler)
         x(:,k+1)=x(:,k)+ (DYNAMICS(t(k),x(:,k),U(:,k),param))*dt;
 
-        % EKF predict/update on augmented model
+        % EKF predict/update on augmented model using post-step measurement x(:,k+1)
         [xhat(:,k+1), Pk] = extended_kalman_filter( ...
-            t, x(:,k), xhat(:,k), U(:,k), Pk, ...
+            t(k), x(:,k+1), xhat(:,k), U(:,k), Pk, ...
             DYNAMICS_EKF, @NumGrads, param, Qest, Rest);
 
         % Log parameter estimates θ_hat = [l_w; S_e]
-        theta_hat(:,k) = xhat(end-1:end);
+        theta_hat(:,k) = xhat(end-1:end, k+1);
 
         % Wind evolves (simulation-only)
         w(:,k+1) = w(:,k) + W*w(:,k) + 0.01*randn(2,1);
@@ -185,32 +186,30 @@ end
 function [xhat, Pk] = extended_kalman_filter(t, x, xhat, u, Pk, DYNAMICS, GRADIENTS, param, Qs, Rs)
     dt = param.dt; % time-step used inside the EKF model
     nY = length(param.xd); % number of measurements (here: 7 states)
-
-    % Predict (Euler)
-    xhat = xhat + DYNAMICS(t, xhat, u, param)*dt;
-
     I = eye(length(xhat));
 
-    % Linearize the process model
-    [A, B]= GRADIENTS(DYNAMICS, xhat, u, param);
+    % Linearize the process model at prior estimate \hat{x}_{k|k} before predicting
+    [A, ~] = GRADIENTS(DYNAMICS, xhat, u, param);
     Ak = I + A*dt;
 
-    % Covariance predict
+    % Predict state (Euler) and covariance
+    xhat = xhat + DYNAMICS(t, xhat, u, param)*dt;
     Pk = Ak*Pk*Ak' + Qs;
 
-    % Measurement model: y = H xhat + v, H=[I 0]
+    % Measurement model: y_{k+1} = H \bar{x}_{k+1} + v_{k+1}, H=[I 0]
     Hk = [eye(nY), zeros(nY, length(xhat) - nY)];
 
-    % Innovation
+    % Innovation against measurement at step k+1
     ek = x - Hk*xhat;
-    Sk =  Hk*Pk*Hk' + Rs;
+    Sk = Hk*Pk*Hk' + Rs;
 
     % Kalman gain
-    Kk = Pk*Hk'/Sk;
+    Kk = (Pk*Hk') / Sk;
 
-    % Update
+    % Joseph stabilized measurement update (preserves symmetry and PSD)
     xhat = xhat + Kk*ek;
-    Pk = (I - Kk*Hk)*Pk;
+    IKH = I - Kk*Hk;
+    Pk = IKH*Pk*IKH' + Kk*Rs*Kk';
 end
 
 %==========================================================================
@@ -354,7 +353,7 @@ Y=Yl:dy:Yu;
 [XX,YY] = meshgrid(X,Y);
 [m n]=size(XX);
 
-Us=x(8)*ones(m,n)+param.vx0;
+Us=x(8)*ones(m,n);
 Vs=x(9)*ones(m,n);
 quiver(XX,YY,Us,Vs,'Color','blue');
 
