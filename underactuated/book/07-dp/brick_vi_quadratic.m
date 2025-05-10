@@ -94,12 +94,12 @@ R = r;
 
 [K_lqr, P_lqr] = lqr(A, B, Q, R);
 
-% Calculate analytical cost-to-go J = x'*P*x
+% Calculate analytical cost-to-go J = 0.5 * x'*P*x (matching 0.5 factor in cost())
 [q_mesh, qdot_mesh] = ndgrid(q_bins, qdot_bins);
 J_lqr = zeros(size(q_mesh));
 for i = 1:numel(q_mesh)
     x = [q_mesh(i); qdot_mesh(i)];
-    J_lqr(i) = x'*P_lqr*x;
+    J_lqr(i) = 0.5 * (x'*P_lqr*x);
 end
 
 % Calculate analytical policy
@@ -182,9 +182,11 @@ subplot(2,2,4)
 imagesc(q_bins,qdot_bins,J_lqr')
 title('LQR Value Function'); axis xy; colorbar
 
-% Value function cross-section
+% Value function cross-section at qdot = 0
+[~, qdot0_idx] = min(abs(qdot_bins));
+J_grid = reshape(J, n1, n2);
 figure(6)
-plot(q_bins, J(1:length(q_bins)), 'b', q_bins, J_lqr(:,1), 'r--')
+plot(q_bins, J_grid(:, qdot0_idx), 'b', q_bins, J_lqr(:, qdot0_idx), 'r--')
 title('Value Function Comparison (qdot=0)')
 legend('VI','LQR')
 xlabel('Position'); ylabel('Value')
